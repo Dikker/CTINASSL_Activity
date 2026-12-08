@@ -1,101 +1,144 @@
-import { useEffect, useRef, useState } from 'react';
-import { ShieldCheck, RefreshCw, X, Lock } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import axios from 'axios';
+import { ShieldCheck, Mail, RefreshCw, X } from 'lucide-react';
+import API_ENDPOINT from './config/config';
 import './OtpVerificationModal.css';
 
-function generateSixDigitCode() {
-  const array = new Uint32Array(1);
-  window.crypto.getRandomValues(array);
-  return String(100000 + (array[0] % 900000));
+function maskEmail(email) {
+  if (!email || !email.includes('@')) return '';
+  const [user, domain] = email.split('@');
+  const visible = user.slice(0, 2);
+  return `${visible}${'*'.repeat(Math.max(user.length - 2, 2))}@${domain}`;
 }
 
-function maskDestination(email, phone) {
-  if (email && email.includes('@')) {
-    const [local, domain] = email.split('@');
-    const visible = local.slice(0, 2);
-    return `${visible}${'*'.repeat(Math.max(2, local.length - 2))}@${domain}`;
-  }
-  if (phone && phone.length >= 7) {
-    return `${phone.slice(0, 4)}****${phone.slice(-3)}`;
-  }
-  return 'your registered account';
-}
-
-export default function OtpVerificationModal({
-  open,
-  title = 'VERIFY IDENTITY',
-  actionLabel = 'account modification',
-  registeredEmail = '',
-  registeredPhone = '',
+function OtpVerificationDialog({
+  title,
+  actionLabel,
+  purpose,
+  registeredEmail,
   onVerified,
   onCancel,
 }) {
-  const [channel, setChannel] = useState(registeredEmail ? 'email' : 'phone');
-  const [generatedOtp, setGeneratedOtp] = useState('');
+  const cleanEmail = registeredEmail?.trim() || '';
+
   const [digits, setDigits] = useState(['', '', '', '', '', '']);
-  const [secondsLeft, setSecondsLeft] = useState(60);
-  const [attemptsLeft, setAttemptsLeft] = useState(3);
-  const [error, setError] = useState('');
+  const [sending, setSending] = useState(true);
+  const [verifying, setVerifying] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+
   const inputRefs = useRef([]);
+  const inFlightRef = useRef(false);
 
-  const issueNewOtp = (targetChannel) => {
-    const code = generateSixDigitCode();
-    setGeneratedOtp(code);
-    setDigits(['', '', '', '', '', '']);
-    setSecondsLeft(60);
-    setError('');
-    setChannel(targetChannel);
-    setTimeout(() => {
-      inputRefs.current[0]?.focus();
-    }, 40);
-  };
+  const sendOtpRequest = useCallback(() => {
+    return axios.post(
+      `${API_ENDPOINT}/otp/send`,
+      {
+        email: cleanEmail,
+        purpose,
+      },
+      { timeout: 15000 }
+    );
+  }, [cleanEmail, purpose]);
 
-  useEffect(() => {
-    if (!open) return;
-    const initialChannel = registeredEmail ? 'email' : 'phone';
-    const code = generateSixDigitCode();
-    const timer = setTimeout(() => {
-      setChannel(initialChannel);
-      setGeneratedOtp(code);
+  const dispatchCode = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setSending(true);
+    setErrorMessage('');
+    setStatusMessage('');
+
+    try {
+      const response = await sendOtpRequest();
+
+      setStatusMessage(
+        response?.data?.message || `OTP sent to ${maskEmail(cleanEmail)}`
+      );
+      setCooldown(60);
       setDigits(['', '', '', '', '', '']);
-      setSecondsLeft(60);
-      setAttemptsLeft(3);
-      setError('');
-      inputRefs.current[0]?.focus();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [open, registeredEmail]);
+      setTimeout(() => {
+        inputRefs.current[0]?.focus();
+      }, 50);
+    } catch (err) {
+      setErrorMessage(
+        err?.response?.data?.message ||
+          (err?.code === 'ECONNABORTED'
+            ? 'Request timed out. Check your server or SMTP settings.'
+            : err?.message) ||
+          'Failed to send verification code.'
+      );
+    } finally {
+      inFlightRef.current = false;
+      setSending(false);
+    }
+  }, [cleanEmail, sendOtpRequest]);
 
   useEffect(() => {
-    if (!open || secondsLeft <= 0) return;
-    const interval = setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [open, secondsLeft]);
+    let active = true;
+    inFlightRef.current = true;
 
-  useEffect(() => {
-    if (!open) return;
-    const handleEsc = (e) => {
-      if (e.key === 'Escape') onCancel?.();
+    sendOtpRequest()
+      .then((response) => {
+        if (!active) return;
+        setStatusMessage(
+          response?.data?.message || `OTP sent to ${maskEmail(cleanEmail)}`
+        );
+        setCooldown(60);
+        setDigits(['', '', '', '', '', '']);
+        setTimeout(() => {
+          inputRefs.current[0]?.focus();
+        }, 50);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setErrorMessage(
+          err?.response?.data?.message ||
+            (err?.code === 'ECONNABORTED'
+              ? 'Request timed out. Check your server or SMTP settings.'
+              : err?.message) ||
+            'Failed to send verification code.'
+        );
+      })
+      .finally(() => {
+        inFlightRef.current = false;
+        if (active) {
+          setSending(false);
+        }
+      });
+
+    return () => {
+      active = false;
     };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [open, onCancel]);
+  }, [cleanEmail, sendOtpRequest]);
 
-  if (!open) return null;
-
-  const destination =
-    channel === 'email' && registeredEmail
-      ? maskDestination(registeredEmail, '')
-      : maskDestination('', registeredPhone);
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setInterval(() => {
+      setCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldown]);
 
   const handleDigitChange = (index, value) => {
-    if (attemptsLeft <= 0) return;
-    const clean = value.replace(/\D/g, '').slice(-1);
-    const next = [...digits];
-    next[index] = clean;
-    setDigits(next);
-    setError('');
+    const clean = value.replace(/\D/g, '');
+    setErrorMessage('');
+
+    if (clean.length > 1) {
+      const pasted = clean.slice(0, 6).split('');
+      const updated = ['', '', '', '', '', ''];
+      pasted.forEach((char, idx) => {
+        updated[idx] = char;
+      });
+      setDigits(updated);
+      const nextFocus = Math.min(pasted.length, 5);
+      inputRefs.current[nextFocus]?.focus();
+      return;
+    }
+
+    const updated = [...digits];
+    updated[index] = clean;
+    setDigits(updated);
 
     if (clean && index < 5) {
       inputRefs.current[index + 1]?.focus();
@@ -108,179 +151,163 @@ export default function OtpVerificationModal({
     }
   };
 
-  const handlePaste = (e) => {
+  const handleVerifySubmit = async (e) => {
     e.preventDefault();
-    if (attemptsLeft <= 0) return;
-    const pasted = e.clipboardData
-      .getData('text')
-      .replace(/\D/g, '')
-      .slice(0, 6);
-    if (!pasted) return;
-    const next = ['', '', '', '', '', ''];
-    pasted.split('').forEach((char, idx) => {
-      next[idx] = char;
-    });
-    setDigits(next);
-    setError('');
-    const focusIdx = Math.min(pasted.length, 5);
-    inputRefs.current[focusIdx]?.focus();
-  };
+    const code = digits.join('');
 
-  const handleVerify = (e) => {
-    e.preventDefault();
-
-    if (attemptsLeft <= 0) {
-      setError('Maximum verification attempts exceeded. Cancel and retry later.');
+    if (code.length !== 6) {
+      setErrorMessage('Please enter the complete 6-digit code.');
       return;
     }
 
-    if (secondsLeft <= 0) {
-      setError('Verification code expired. Request a new OTP.');
-      return;
-    }
+    setVerifying(true);
+    setErrorMessage('');
 
-    const entered = digits.join('');
-    if (entered.length !== 6) {
-      setError('Enter the complete 6-digit verification code.');
-      return;
-    }
+    try {
+      await axios.post(
+        `${API_ENDPOINT}/otp/verify`,
+        {
+          email: cleanEmail,
+          purpose,
+          code,
+        },
+        { timeout: 15000 }
+      );
 
-    if (entered !== generatedOtp) {
-      const remaining = attemptsLeft - 1;
-      setAttemptsLeft(remaining);
+      await onVerified?.();
+    } catch (err) {
+      setErrorMessage(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Invalid or expired verification code.'
+      );
       setDigits(['', '', '', '', '', '']);
       inputRefs.current[0]?.focus();
-      setError(
-        remaining > 0
-          ? `Invalid OTP code. ${remaining} attempt(s) remaining.`
-          : 'Verification locked due to too many failed attempts.'
-      );
-      return;
+    } finally {
+      setVerifying(false);
     }
-
-    onVerified?.();
   };
 
   return (
-    <div
-      className="otp-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="otp-modal-title"
-      onClick={onCancel}
-    >
-      <div className="otp-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="otp-top-bar">
-          <span className="otp-eyebrow">PARADOX / 2-STEP VERIFICATION</span>
+    <div className="otp-backdrop" role="dialog" aria-modal="true">
+      <div className="otp-modal">
+        <div className="otp-modal-top">
+          <div className="otp-title-wrap">
+            <ShieldCheck size={18} />
+            <div>
+              <span className="otp-eyebrow">PARADOX / 2-STEP SECURITY</span>
+              <h3>{title}</h3>
+            </div>
+          </div>
           <button
             type="button"
             className="otp-close-btn"
-            aria-label="Close OTP verification"
             onClick={onCancel}
+            disabled={verifying}
+            aria-label="Close verification modal"
           >
             <X size={16} />
           </button>
         </div>
 
-        <div className="otp-header">
-          <div className="otp-shield">
-            <ShieldCheck size={20} strokeWidth={1.8} />
-          </div>
-          <h2 id="otp-modal-title">{title}</h2>
-          <p>
-            To authorize <strong>{actionLabel}</strong>, enter the 6-digit
-            One-Time Password sent to <strong>{destination}</strong>.
-          </p>
-        </div>
+        <p className="otp-description">
+          Enter the 6-digit one-time password sent to your registered email before{' '}
+          <strong>{actionLabel}</strong>.
+        </p>
 
-        {registeredEmail && registeredPhone && (
+        {cleanEmail && (
           <div className="otp-channel-switch">
-            <button
-              type="button"
-              className={channel === 'email' ? 'active' : ''}
-              onClick={() => issueNewOtp('email')}
-            >
-              VIA REGISTERED EMAIL
-            </button>
-            <button
-              type="button"
-              className={channel === 'phone' ? 'active' : ''}
-              onClick={() => issueNewOtp('phone')}
-            >
-              VIA REGISTERED SMS
-            </button>
+            <div className="otp-channel-btn active" style={{ width: '100%', cursor: 'default' }}>
+              <Mail size={14} />
+              <span>EMAIL ({maskEmail(cleanEmail)})</span>
+            </div>
           </div>
         )}
 
-        <div className="otp-demo-banner" role="note">
-          <Lock size={13} />
-          <span>
-            REGISTERED ACCOUNT OTP: <strong>{generatedOtp}</strong>
-          </span>
-        </div>
+        {statusMessage && <p className="otp-status-msg">{statusMessage}</p>}
+        {errorMessage && <p className="otp-error-msg">{errorMessage}</p>}
 
-        <form onSubmit={handleVerify} className="otp-form">
-          <div className="otp-inputs" onPaste={handlePaste}>
-            {digits.map((digit, idx) => (
+        <form onSubmit={handleVerifySubmit} className="otp-form">
+          <div className="otp-digit-grid">
+            {digits.map((digit, index) => (
               <input
-                key={idx}
+                key={index}
                 ref={(el) => {
-                  inputRefs.current[idx] = el;
+                  inputRefs.current[index] = el;
                 }}
                 type="text"
                 inputMode="numeric"
-                maxLength={1}
+                maxLength={6}
                 value={digit}
-                disabled={attemptsLeft <= 0}
-                onChange={(e) => handleDigitChange(idx, e.target.value)}
-                onKeyDown={(e) => handleKeyDown(idx, e)}
-                aria-label={`OTP digit ${idx + 1}`}
+                onChange={(e) => handleDigitChange(index, e.target.value)}
+                onKeyDown={(e) => handleKeyDown(index, e)}
+                disabled={sending || verifying}
+                className="otp-digit-input"
+                aria-label={`OTP digit ${index + 1}`}
               />
             ))}
           </div>
 
-          <div className="otp-meta-row">
-            <span className="otp-timer">
-              {secondsLeft > 0
-                ? `EXPIRES IN 00:${String(secondsLeft).padStart(2, '0')}`
-                : 'CODE EXPIRED'}
-            </span>
-
+          <div className="otp-resend-row">
             <button
               type="button"
               className="otp-resend-btn"
-              disabled={secondsLeft > 30 || attemptsLeft <= 0}
-              onClick={() => issueNewOtp(channel)}
+              onClick={dispatchCode}
+              disabled={sending || verifying || cooldown > 0}
             >
-              <RefreshCw size={12} />
+              <RefreshCw size={13} />
               <span>
-                {secondsLeft > 30
-                  ? `RESEND IN ${secondsLeft - 30}S`
-                  : 'RESEND OTP'}
+                {sending
+                  ? 'SENDING CODE...'
+                  : cooldown > 0
+                    ? `RESEND CODE IN ${cooldown}S`
+                    : 'RESEND OTP CODE'}
               </span>
             </button>
           </div>
 
-          {error && <p className="otp-error">{error}</p>}
-
           <div className="otp-actions">
             <button
               type="button"
-              className="otp-btn otp-btn-cancel"
+              className="otp-cancel-btn"
               onClick={onCancel}
+              disabled={verifying}
             >
               CANCEL
             </button>
             <button
               type="submit"
-              className="otp-btn otp-btn-verify"
-              disabled={attemptsLeft <= 0}
+              className="otp-confirm-btn"
+              disabled={sending || verifying || digits.join('').length !== 6}
             >
-              VERIFY & APPLY
+              {verifying ? 'VERIFYING...' : 'VERIFY & PROCEED'}
             </button>
           </div>
         </form>
       </div>
     </div>
+  );
+}
+
+export default function OtpVerificationModal({
+  open,
+  title = 'VERIFY IDENTITY',
+  actionLabel = 'completing this action',
+  purpose = 'verification',
+  registeredEmail = '',
+  onVerified,
+  onCancel,
+}) {
+  if (!open) return null;
+
+  return (
+    <OtpVerificationDialog
+      title={title}
+      actionLabel={actionLabel}
+      purpose={purpose}
+      registeredEmail={registeredEmail}
+      onVerified={onVerified}
+      onCancel={onCancel}
+    />
   );
 }

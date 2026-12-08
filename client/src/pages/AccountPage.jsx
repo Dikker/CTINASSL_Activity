@@ -1,5 +1,6 @@
-﻿import { useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import axios from 'axios';
 import {
   User,
   Package,
@@ -17,7 +18,9 @@ import {
 import Navbar from '../components/NavBar';
 import ConfirmModal from '../components/ConfirmModal';
 import OtpVerificationModal from '../components/OtpVerificationModal';
-import { ORDERS_KEY, CART_KEY, readStorage, money, cartCount } from '../data/commerce';
+import API_ENDPOINT from '../components/config/config';
+import { ORDERS_KEY, CART_KEY, readStorage, saveStorage, money, cartCount } from '../data/commerce';
+import { userApi, orderApi, getApiError } from '../data/api';
 import './AccountPage.css';
 
 const USER_KEY = 'paradox-user';
@@ -35,10 +38,14 @@ export default function AccountPage() {
   const [activeTab, setActiveTab] = useState('profile');
   const [savedNotice, setSavedNotice] = useState('');
   const [signOutOpen, setSignOutOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const [profile, setProfile] = useState(() => {
     const stored = readStorage(USER_KEY, null);
     return {
+      _id: stored?._id || '',
       fullName: stored?.fullName || '',
       email: stored?.email || '',
       phone: stored?.phone || '',
@@ -51,14 +58,20 @@ export default function AccountPage() {
   const [profileError, setProfileError] = useState('');
 
   const [address, setAddress] = useState(() => {
-    const stored = readStorage(ADDRESS_KEY, null);
+    const storedUser = readStorage(USER_KEY, null);
+    const storedAddr = readStorage(ADDRESS_KEY, null);
+    const source = storedUser?.address || storedAddr || {};
     return {
-      street: stored?.street || '',
-      city: stored?.city || '',
-      province: stored?.province || '',
-      postalCode: stored?.postalCode || '',
+      street: source.street || '',
+      city: source.city || '',
+      province: source.province || '',
+      postalCode: source.postalCode || '',
     };
   });
+  const [addressError, setAddressError] = useState('');
+  const [savingAddress, setSavingAddress] = useState(false);
+
+  const [orders, setOrders] = useState(() => readStorage(ORDERS_KEY, []));
 
   const [passwords, setPasswords] = useState({
     current: '',
@@ -77,8 +90,59 @@ export default function AccountPage() {
     mode: null,
   });
 
-  const orders = readStorage(ORDERS_KEY, []);
   const cartItems = readStorage(CART_KEY, []);
+
+  useEffect(() => {
+    if (!profile._id) return;
+    let active = true;
+
+    async function syncAccountData() {
+      try {
+        const [userRes, ordersRes] = await Promise.all([
+          userApi.getById(profile._id),
+          orderApi.getByUser(profile._id),
+        ]);
+
+        if (!active) return;
+
+        if (userRes?.user) {
+          const freshUser = {
+            _id: userRes.user._id,
+            fullName: userRes.user.fullName || '',
+            email: userRes.user.email || '',
+            phone: userRes.user.phone || '',
+            memberSince: userRes.user.memberSince || '2026',
+          };
+          setProfile(freshUser);
+          setProfileDraft(freshUser);
+          localStorage.setItem(USER_KEY, JSON.stringify(userRes.user));
+
+          if (userRes.user.address) {
+            const freshAddress = {
+              street: userRes.user.address.street || '',
+              city: userRes.user.address.city || '',
+              province: userRes.user.address.province || '',
+              postalCode: userRes.user.address.postalCode || '',
+            };
+            setAddress(freshAddress);
+            localStorage.setItem(ADDRESS_KEY, JSON.stringify(freshAddress));
+          }
+        }
+
+        if (Array.isArray(ordersRes?.orders)) {
+          setOrders(ordersRes.orders);
+          saveStorage(ORDERS_KEY, ordersRes.orders);
+        }
+      } catch {
+        // Fallback to cached localStorage values if offline
+      }
+    }
+
+    syncAccountData();
+    return () => {
+      active = false;
+    };
+  }, [profile._id]);
 
   const flashNotice = (message) => {
     setSavedNotice(message);
@@ -179,31 +243,59 @@ export default function AccountPage() {
     setOtpChallenge({ open: true, mode: 'password' });
   };
 
-  const handleOtpVerified = () => {
+  const handleOtpVerified = async () => {
     if (otpChallenge.mode === 'profile') {
-      const updated = {
-        ...profileDraft,
-        fullName: profileDraft.fullName.trim(),
-        email: profileDraft.email.trim(),
-      };
-      setProfile(updated);
-      setProfileDraft(updated);
-      localStorage.setItem(USER_KEY, JSON.stringify(updated));
-      setIsEditingProfile(false);
-      setOtpChallenge({ open: false, mode: null });
-      flashNotice('IDENTITY VERIFIED — PROFILE INFORMATION UPDATED.');
+      try {
+        const payload = {
+          fullName: profileDraft.fullName.trim(),
+          email: profileDraft.email.trim(),
+          phone: profileDraft.phone,
+        };
+
+        let updatedUser = { ...profile, ...payload };
+
+        if (profile._id) {
+          const data = await userApi.updateProfile(profile._id, payload);
+          if (data?.user) {
+            updatedUser = { ...updatedUser, ...data.user };
+          }
+        }
+
+        setProfile(updatedUser);
+        setProfileDraft(updatedUser);
+        localStorage.setItem(USER_KEY, JSON.stringify({ ...updatedUser, address }));
+        setIsEditingProfile(false);
+        setOtpChallenge({ open: false, mode: null });
+        flashNotice('IDENTITY VERIFIED — PROFILE INFORMATION UPDATED.');
+      } catch (err) {
+        setOtpChallenge({ open: false, mode: null });
+        setProfileError(getApiError(err, 'Unable to update profile.'));
+      }
       return;
     }
 
     if (otpChallenge.mode === 'password') {
-      setPasswords({ current: '', next: '', confirm: '' });
-      setOtpChallenge({ open: false, mode: null });
-      flashNotice('IDENTITY VERIFIED — ACCOUNT PASSWORD UPDATED.');
+      try {
+        if (profile._id) {
+          await userApi.updatePassword(profile._id, {
+            currentPassword: passwords.current,
+            newPassword: passwords.next,
+          });
+        }
+
+        setPasswords({ current: '', next: '', confirm: '' });
+        setOtpChallenge({ open: false, mode: null });
+        flashNotice('IDENTITY VERIFIED — ACCOUNT PASSWORD UPDATED.');
+      } catch (err) {
+        setOtpChallenge({ open: false, mode: null });
+        setPasswordError(getApiError(err, 'Unable to update password.'));
+      }
     }
   };
 
   const handleAddressChange = (e) => {
     const { name, value } = e.target;
+    setAddressError('');
     if (name === 'postalCode') {
       const numeric = value.replace(/\D/g, '').slice(0, 4);
       setAddress((prev) => ({ ...prev, postalCode: numeric }));
@@ -212,10 +304,82 @@ export default function AccountPage() {
     setAddress((prev) => ({ ...prev, [name]: value }));
   };
 
-  const saveAddress = (e) => {
+  const saveAddress = async (e) => {
     e.preventDefault();
-    localStorage.setItem(ADDRESS_KEY, JSON.stringify(address));
-    flashNotice('DEFAULT DELIVERY ADDRESS SAVED.');
+    setAddressError('');
+    setSavingAddress(true);
+
+    try {
+      if (profile._id) {
+        const data = await userApi.updateAddress(profile._id, address);
+        if (data?.user) {
+          localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+        }
+      } else {
+        const existingUser = readStorage(USER_KEY, {});
+        localStorage.setItem(
+          USER_KEY,
+          JSON.stringify({ ...existingUser, address })
+        );
+      }
+
+      localStorage.setItem(ADDRESS_KEY, JSON.stringify(address));
+      flashNotice('DEFAULT DELIVERY ADDRESS SAVED.');
+    } catch (err) {
+      setAddressError(getApiError(err, 'Unable to save delivery address.'));
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
+  const handleSignOut = () => {
+    setSigningOut(true);
+    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(ADDRESS_KEY);
+    localStorage.removeItem('paradox-cart:guest');
+    window.dispatchEvent(new Event('paradox-storage-update'));
+    setSignOutOpen(false);
+    setSavedNotice('SIGNED OUT SUCCESSFULLY — REDIRECTING...');
+    setTimeout(() => {
+      navigate('/', {
+        replace: true,
+        state: { logoutMessage: 'You have been signed out successfully.' },
+      });
+    }, 900);
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeleting(true);
+    try {
+      if (profile._id) {
+        await axios.delete(`${API_ENDPOINT}/users/${profile._id}`);
+      }
+
+      const scope = profile._id || profile.email?.toLowerCase()?.trim();
+      if (scope) {
+        localStorage.removeItem(`paradox-cart:${scope}`);
+        localStorage.removeItem(`paradox-orders:${scope}`);
+      }
+      localStorage.removeItem(USER_KEY);
+      localStorage.removeItem(ADDRESS_KEY);
+      localStorage.removeItem('paradox-cart:guest');
+      window.dispatchEvent(new Event('paradox-storage-update'));
+
+      setDeleteOpen(false);
+      navigate('/', {
+        replace: true,
+        state: { logoutMessage: 'Your account has been permanently deleted.' },
+      });
+    } catch (err) {
+      setDeleteOpen(false);
+      setPasswordError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Unable to delete account.'
+      );
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const totalSpent = orders.reduce((sum, order) => sum + Number(order.total || 0), 0);
@@ -546,9 +710,17 @@ export default function AccountPage() {
                     </label>
                   </div>
 
+                  {addressError && (
+                    <p className="account-error">{addressError}</p>
+                  )}
+
                   <div className="account-form-actions">
-                    <button type="submit" className="account-primary-btn">
-                      SAVE ADDRESS
+                    <button
+                      type="submit"
+                      className="account-primary-btn"
+                      disabled={savingAddress}
+                    >
+                      {savingAddress ? 'SAVING...' : 'SAVE ADDRESS'}
                     </button>
                   </div>
                 </form>
@@ -673,6 +845,16 @@ export default function AccountPage() {
                     </button>
                   </div>
                 </form>
+
+                <div className="account-form-actions" style={{ marginTop: '24px' }}>
+                  <button
+                    type="button"
+                    className="account-signout-btn"
+                    onClick={() => setDeleteOpen(true)}
+                  >
+                    DELETE ACCOUNT
+                  </button>
+                </div>
               </div>
             )}
           </section>
@@ -691,6 +873,7 @@ export default function AccountPage() {
             ? 'updating your registered identity details'
             : 'updating your account password'
         }
+        purpose={otpChallenge.mode || 'profile'}
         registeredEmail={profile.email}
         registeredPhone={profile.phone}
         onVerified={handleOtpVerified}
@@ -702,14 +885,23 @@ export default function AccountPage() {
         eyebrow="PARADOX / SESSION"
         title="SIGN OUT?"
         message="Are you sure you want to sign out of your PARADOX account?"
-        confirmLabel="SIGN OUT"
+        confirmLabel={signingOut ? 'SIGNING OUT...' : 'SIGN OUT'}
         cancelLabel="CANCEL"
         danger
-        onConfirm={() => {
-          setSignOutOpen(false);
-          navigate('/');
-        }}
+        onConfirm={handleSignOut}
         onCancel={() => setSignOutOpen(false)}
+      />
+
+      <ConfirmModal
+        open={deleteOpen}
+        eyebrow="PARADOX / DANGER ZONE"
+        title="DELETE ACCOUNT?"
+        message="This will permanently remove your PARADOX account from the database. This action cannot be undone."
+        confirmLabel={deleting ? 'DELETING...' : 'DELETE ACCOUNT'}
+        cancelLabel="CANCEL"
+        danger
+        onConfirm={handleDeleteAccount}
+        onCancel={() => setDeleteOpen(false)}
       />
     </main>
   );

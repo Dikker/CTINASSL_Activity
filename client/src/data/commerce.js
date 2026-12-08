@@ -2,28 +2,46 @@
 export const ORDERS_KEY = 'paradox-orders';
 export const LAST_ORDER_KEY = 'paradox-last-order';
 
-export const readStorage = (key, fallback) => {
+function getScopedStorageKey(key) {
+  if (key !== CART_KEY && key !== ORDERS_KEY) return key;
+
   try {
-    const value = JSON.parse(localStorage.getItem(key));
-    return value ?? fallback;
+    const rawUser = localStorage.getItem('paradox-user');
+    const user = rawUser ? JSON.parse(rawUser) : null;
+    const scope = user?._id || user?.email?.toLowerCase()?.trim() || 'guest';
+    return `${key}:${scope}`;
+  } catch {
+    return `${key}:guest`;
+  }
+}
+
+export function readStorage(key, fallback) {
+  try {
+    const scopedKey = getScopedStorageKey(key);
+    const raw = localStorage.getItem(scopedKey);
+    return raw ? JSON.parse(raw) : fallback;
   } catch {
     return fallback;
   }
-};
+}
 
-export const saveStorage = (key, value) => {
-  localStorage.setItem(key, JSON.stringify(value));
+export function saveStorage(key, value) {
+  const scopedKey = getScopedStorageKey(key);
+  localStorage.setItem(scopedKey, JSON.stringify(value));
   window.dispatchEvent(new Event('paradox-storage-update'));
-};
+}
 
-export const money = (amount) =>
-  `₱${Number(amount || 0).toLocaleString('en-PH', {
+export function money(value) {
+  return `₱${Number(value || 0).toLocaleString('en-PH', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
 
-export const cartTotal = (items) =>
-  items.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0);
+export function cartTotal(items) {
+  return items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+}
 
-export const cartCount = (items) =>
-  items.reduce((sum, item) => sum + Number(item.quantity), 0);
+export function cartCount(items) {
+  return items.reduce((sum, item) => sum + item.quantity, 0);
+}

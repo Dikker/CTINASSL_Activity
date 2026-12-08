@@ -1,9 +1,40 @@
-﻿import { useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Navbar from '../components/NavBar';
 import ConfirmModal from '../components/ConfirmModal';
 import { CART_KEY, ORDERS_KEY, LAST_ORDER_KEY, readStorage, saveStorage, money, cartTotal, cartCount } from '../data/commerce';
+import { userApi, orderApi, getApiError } from '../data/api';
 import './Commerce.css';
+
+function splitFullName(fullName = '') {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: '', lastName: '' };
+  if (parts.length === 1) return { firstName: parts[0], lastName: '' };
+  return {
+    firstName: parts.slice(0, -1).join(' '),
+    lastName: parts[parts.length - 1],
+  };
+}
+
+function buildInitialForm() {
+  const storedUser = readStorage('paradox-user', null) || {};
+  const storedAddr = readStorage('paradox-address', null) || {};
+  const addrSource = storedUser.address || storedAddr;
+  const { firstName, lastName } = splitFullName(storedUser.fullName || '');
+
+  return {
+    firstName,
+    lastName,
+    email: storedUser.email || '',
+    phone: storedUser.phone || '',
+    address: addrSource.street || '',
+    city: addrSource.city || '',
+    province: addrSource.province || '',
+    postalCode: addrSource.postalCode || '',
+    payment: 'Cash on Delivery',
+    notes: '',
+  };
+}
 
 function createOrderRecord({ form, items, subtotal, shipping, total }) {
   const timestamp = Date.now();
@@ -22,13 +53,50 @@ function createOrderRecord({ form, items, subtotal, shipping, total }) {
 export default function CheckoutPage() {
   const navigate = useNavigate();
   const items = readStorage(CART_KEY, []);
-  const [form, setForm] = useState({
-    firstName: '', lastName: '', email: '', phone: '',
-    address: '', city: '', province: '', postalCode: '',
-    payment: 'Cash on Delivery', notes: '',
-  });
+  const storedUser = readStorage('paradox-user', null);
+  const [form, setForm] = useState(buildInitialForm);
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    if (!storedUser?._id) return;
+    let active = true;
+
+    async function hydrateSavedCheckout() {
+      try {
+        const data = await userApi.getById(storedUser._id);
+        if (!active || !data?.user) return;
+
+        localStorage.setItem('paradox-user', JSON.stringify(data.user));
+        if (data.user.address) {
+          localStorage.setItem('paradox-address', JSON.stringify(data.user.address));
+        }
+
+        const { firstName, lastName } = splitFullName(data.user.fullName || '');
+        const addr = data.user.address || {};
+
+        setForm((prev) => ({
+          ...prev,
+          firstName: prev.firstName || firstName,
+          lastName: prev.lastName || lastName,
+          email: prev.email || data.user.email || '',
+          phone: prev.phone || data.user.phone || '',
+          address: prev.address || addr.street || '',
+          city: prev.city || addr.city || '',
+          province: prev.province || addr.province || '',
+          postalCode: prev.postalCode || addr.postalCode || '',
+        }));
+      } catch {
+        // Keep localStorage pre-filled data if offline
+      }
+    }
+
+    hydrateSavedCheckout();
+    return () => {
+      active = false;
+    };
+  }, [storedUser?._id]);
 
   const subtotal = cartTotal(items);
   const shipping = subtotal >= 2000 ? 0 : 100;
@@ -49,8 +117,11 @@ export default function CheckoutPage() {
     setConfirmOpen(true);
   };
 
-  const finalizeOrder = () => {
-    const order = createOrderRecord({
+  const finalizeOrder = async () => {
+    setSubmitting(true);
+    setError('');
+
+    const draftOrder = createOrderRecord({
       form,
       items,
       subtotal,
@@ -58,13 +129,26 @@ export default function CheckoutPage() {
       total,
     });
 
-    const orders = readStorage(ORDERS_KEY, []);
-    orders.unshift(order);
-    saveStorage(ORDERS_KEY, orders);
-    saveStorage(LAST_ORDER_KEY, order);
-    saveStorage(CART_KEY, []);
-    setConfirmOpen(false);
-    navigate('/order-confirmation');
+    try {
+      const data = await orderApi.create({
+        ...draftOrder,
+        userId: storedUser?._id || null,
+      });
+
+      const savedOrder = data?.order || draftOrder;
+      const orders = readStorage(ORDERS_KEY, []);
+      orders.unshift(savedOrder);
+      saveStorage(ORDERS_KEY, orders);
+      saveStorage(LAST_ORDER_KEY, savedOrder);
+      saveStorage(CART_KEY, []);
+      setConfirmOpen(false);
+      navigate('/order-confirmation');
+    } catch (err) {
+      setConfirmOpen(false);
+      setError(getApiError(err, 'Unable to place order.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (!items.length) {
@@ -138,7 +222,9 @@ export default function CheckoutPage() {
             </section>
 
             {error && <p className="commerce-error">{error}</p>}
-            <button className="commerce-button checkout-submit" type="submit">PLACE YOUR ORDER <span>→</span></button>
+            <button className="commerce-button checkout-submit" type="submit" disabled={submitting}>
+              {submitting ? 'PLACING ORDER...' : 'PLACE YOUR ORDER'} <span>→</span>
+            </button>
             <Link className="commerce-continue" to="/cart">← RETURN TO CART</Link>
           </div>
 
@@ -170,7 +256,7 @@ export default function CheckoutPage() {
         eyebrow="PARADOX / ORDER VERIFICATION"
         title="PLACE ORDER?"
         message={`Confirm your order of ${cartCount(items)} item(s) totaling ${money(total)} via ${form.payment}?`}
-        confirmLabel="CONFIRM ORDER"
+        confirmLabel={submitting ? 'PROCESSING...' : 'CONFIRM ORDER'}
         cancelLabel="REVIEW DETAILS"
         onConfirm={finalizeOrder}
         onCancel={() => setConfirmOpen(false)}

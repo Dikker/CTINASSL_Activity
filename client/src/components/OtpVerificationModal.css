@@ -1,248 +1,262 @@
 .otp-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1100;
-  background: rgba(0, 0, 0, 0.84);
-  backdrop-filter: blur(5px);
+  z-index: 9999;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.84);
+  backdrop-filter: blur(4px);
 }
 
 .otp-modal {
   width: 100%;
-  max-width: 460px;
-  background: #0c0c0c;
-  border: 1px solid #2f2f2f;
+  max-width: 430px;
+  background: #0a0a0a;
+  border: 1px solid #262626;
+  padding: 28px;
   color: #ffffff;
-  padding: 26px;
-  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.85);
+  box-sizing: border-box;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
 }
 
-.otp-top-bar {
+.otp-modal-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  padding-bottom: 14px;
-  border-bottom: 1px solid #1f1f1f;
-  margin-bottom: 20px;
-}
-
-.otp-eyebrow {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  color: #8a8a8a;
-}
-
-.otp-close-btn {
-  background: none;
-  border: none;
-  color: #8a8a8a;
-  cursor: pointer;
-  display: inline-flex;
-  padding: 2px;
-}
-
-.otp-close-btn:hover {
-  color: #ffffff;
-}
-
-.otp-header {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 18px;
-}
-
-.otp-shield {
-  width: 40px;
-  height: 40px;
-  border: 1px solid #ffffff;
-  background: #161616;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #ffffff;
-}
-
-.otp-header h2 {
-  font-family: 'Syncopate', 'Montserrat', sans-serif;
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  margin: 2px 0 0;
-  color: #ffffff;
-}
-
-.otp-header p {
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: #a3a3a3;
-  margin: 0;
-}
-
-.otp-header strong {
-  color: #ffffff;
-}
-
-.otp-channel-switch {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 12px;
   margin-bottom: 14px;
 }
 
-.otp-channel-switch button {
-  height: 34px;
-  border: 1px solid #262626;
-  background: #121212;
-  color: #8e8e8e;
-  font-family: 'Montserrat', sans-serif;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  cursor: pointer;
-}
-
-.otp-channel-switch button.active {
-  border-color: #ffffff;
-  background: #1c1c1c;
-  color: #ffffff;
-}
-
-.otp-demo-banner {
+.otp-title-wrap {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px dashed #3b3b3b;
-  background: #131313;
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  color: #b5b5b5;
-  margin-bottom: 18px;
-}
-
-.otp-demo-banner strong {
-  color: #ffffff;
-  letter-spacing: 0.24em;
-}
-
-.otp-form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.otp-inputs {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  align-items: flex-start;
   gap: 10px;
 }
 
-.otp-inputs input {
-  width: 100%;
-  height: 50px;
-  text-align: center;
-  font-family: 'Syncopate', 'Montserrat', sans-serif;
-  font-size: 18px;
-  font-weight: 700;
-  background: #141414;
-  border: 1px solid #2e2e2e;
+.otp-title-wrap svg {
+  margin-top: 2px;
+  flex-shrink: 0;
   color: #ffffff;
-  outline: none;
-  transition: border-color 0.18s ease, background-color 0.18s ease;
 }
 
-.otp-inputs input:focus {
+.otp-eyebrow {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #8a8a8a;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.otp-modal h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  color: #ffffff;
+  text-transform: uppercase;
+}
+
+.otp-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  flex-shrink: 0;
+  background: transparent;
+  border: 1px solid #262626;
+  color: #a3a3a3;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.otp-close-btn:hover:not(:disabled) {
   border-color: #ffffff;
-  background: #1a1a1a;
+  color: #ffffff;
 }
 
-.otp-inputs input:disabled {
+.otp-close-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.otp-meta-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 10.5px;
-  letter-spacing: 0.15em;
+.otp-description {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #b5b5b5;
 }
 
-.otp-timer {
-  color: #8f8f8f;
-  font-weight: 600;
+.otp-description strong {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.otp-channel-switch {
+  margin-bottom: 14px;
+}
+
+.otp-channel-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  background: #141414;
+  border: 1px solid #333333;
+  color: #a3a3a3;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.otp-channel-btn.active {
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.otp-status-msg {
+  margin: 0 0 16px;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.08);
+  border: 1px solid rgba(74, 222, 128, 0.28);
+}
+
+.otp-error-msg {
+  margin: 0 0 16px;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.28);
+}
+
+.otp-form {
+  margin: 0;
+}
+
+.otp-digit-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.otp-digit-grid .otp-digit-input {
+  width: 100%;
+  min-width: 0;
+  height: 52px;
+  padding: 0;
+  margin: 0;
+  box-sizing: border-box;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+  font-family: inherit;
+  color: #ffffff;
+  background: #121212;
+  border: 1px solid #333333;
+  border-radius: 0;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.otp-digit-grid .otp-digit-input:focus {
+  border-color: #ffffff;
+  background: #1a1a1a;
+}
+
+.otp-digit-grid .otp-digit-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.otp-resend-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 20px;
 }
 
 .otp-resend-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: none;
-  border: none;
-  color: #ffffff;
-  font-family: 'Montserrat', sans-serif;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  cursor: pointer;
   padding: 0;
+  background: transparent;
+  border: none;
+  color: #a3a3a3;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.otp-resend-btn:hover:not(:disabled) {
+  color: #ffffff;
 }
 
 .otp-resend-btn:disabled {
-  color: #5c5c5c;
+  color: #666666;
   cursor: not-allowed;
-}
-
-.otp-error {
-  margin: 0;
-  font-size: 12px;
-  color: #ff6b6b;
 }
 
 .otp-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 4px;
+  gap: 10px;
 }
 
-.otp-btn {
-  height: 44px;
-  font-family: 'Montserrat', sans-serif;
-  font-size: 11px;
+.otp-cancel-btn,
+.otp-confirm-btn {
+  height: 42px;
+  padding: 0 14px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  border-radius: 0;
   cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.otp-btn-cancel {
+.otp-cancel-btn {
   background: transparent;
-  border: 1px solid #2f2f2f;
-  color: #cccccc;
+  border: 1px solid #3a3a3a;
+  color: #e5e5e5;
 }
 
-.otp-btn-cancel:hover {
+.otp-cancel-btn:hover:not(:disabled) {
   border-color: #ffffff;
   color: #ffffff;
 }
 
-.otp-btn-verify {
+.otp-confirm-btn {
   background: #ffffff;
   border: 1px solid #ffffff;
-  color: #090909;
+  color: #0a0a0a;
 }
 
-.otp-btn-verify:hover:not(:disabled) {
-  opacity: 0.88;
+.otp-confirm-btn:hover:not(:disabled) {
+  background: #e5e5e5;
+  border-color: #e5e5e5;
 }
 
-.otp-btn-verify:disabled {
-  opacity: 0.4;
+.otp-cancel-btn:disabled,
+.otp-confirm-btn:disabled {
+  opacity: 0.35;
   cursor: not-allowed;
 }

@@ -1,6 +1,8 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Mail, Lock, Eye, EyeOff, User, Phone } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import axios from 'axios';
+import { Mail, Lock, Eye, EyeOff, User, Phone, CheckCircle2 } from 'lucide-react';
+import API_ENDPOINT from '../components/config/config';
 import OtpVerificationModal from '../components/OtpVerificationModal';
 import './LoginPage.css';
 
@@ -129,11 +131,37 @@ function FacebookIcon() {
   );
 }
 
+function persistUserSession(user, { isNewAccount = false } = {}) {
+  localStorage.removeItem('paradox-cart');
+  localStorage.removeItem('paradox-cart:guest');
+  localStorage.setItem('paradox-user', JSON.stringify(user));
+
+  if (user?.address) {
+    localStorage.setItem('paradox-address', JSON.stringify(user.address));
+  } else {
+    localStorage.removeItem('paradox-address');
+  }
+
+  const scope = user?._id || user?.email?.toLowerCase()?.trim();
+  if (isNewAccount && scope) {
+    localStorage.setItem(`paradox-cart:${scope}`, JSON.stringify([]));
+    localStorage.setItem(`paradox-orders:${scope}`, JSON.stringify([]));
+  }
+
+  window.dispatchEvent(new Event('paradox-storage-update'));
+}
+
 export default function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [isSignUp, setIsSignUp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [authSuccess, setAuthSuccess] = useState(
+    () => location.state?.logoutMessage || ''
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [otpOpen, setOtpOpen] = useState(false);
   const [formData, setFormData] = useState({
     fullName: '',
@@ -141,6 +169,20 @@ export default function LoginPage() {
     phone: '',
     password: '',
   });
+
+  useEffect(() => {
+    if (!authSuccess || redirecting) return;
+
+    if (location.state?.logoutMessage) {
+      window.history.replaceState({}, '');
+    }
+
+    const timer = setTimeout(() => {
+      setAuthSuccess('');
+    }, 3500);
+
+    return () => clearTimeout(timer);
+  }, [authSuccess, redirecting, location.state]);
 
   const passwordRules = {
     length: formData.password.length >= 8,
@@ -158,6 +200,7 @@ export default function LoginPage() {
   const handleChange = (e) => {
     const { name, value } = e.target;
     setAuthError('');
+    setAuthSuccess('');
     if (name === 'phone') {
       const numericValue = value.replace(/\D/g, '').slice(0, 11);
       setFormData((prev) => ({ ...prev, phone: numericValue }));
@@ -166,27 +209,51 @@ export default function LoginPage() {
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const finalizeRegistration = () => {
-    const existingUser = JSON.parse(localStorage.getItem('paradox-user') || '{}');
-    localStorage.setItem(
-      'paradox-user',
-      JSON.stringify({
-        fullName:
-          formData.fullName.trim() ||
-          existingUser.fullName ||
-          formData.email.split('@')[0],
-        email: formData.email.trim(),
-        phone: formData.phone || existingUser.phone || '',
-        memberSince: existingUser.memberSince || '2026',
-      })
-    );
-    setOtpOpen(false);
-    navigate('/home');
+  const completeAuthRedirect = (user, message, options = {}) => {
+    persistUserSession(user, options);
+    setAuthError('');
+    setAuthSuccess(message);
+    setRedirecting(true);
+    setTimeout(() => {
+      navigate('/home');
+    }, 1200);
   };
 
-  const handleSubmit = (e) => {
+  const finalizeRegistration = async () => {
+    setSubmitting(true);
+    setAuthError('');
+    setAuthSuccess('');
+    try {
+      const response = await axios.post(`${API_ENDPOINT}/users/register`, {
+        fullName: formData.fullName.trim(),
+        email: formData.email.trim(),
+        phone: formData.phone,
+        password: formData.password,
+      });
+
+      const createdUser = response.data.user;
+      setOtpOpen(false);
+      completeAuthRedirect(
+        createdUser,
+        `Account created! Welcome to PARADOX, ${createdUser.fullName}. Redirecting...`,
+        { isNewAccount: true }
+      );
+    } catch (err) {
+      setOtpOpen(false);
+      setAuthError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Unable to create account.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setAuthSuccess('');
 
     if (!formData.email.trim() || !formData.password.trim()) {
       setAuthError('Please fill in all required fields.');
@@ -213,21 +280,42 @@ export default function LoginPage() {
       return;
     }
 
-    finalizeRegistration();
+    setSubmitting(true);
+    try {
+      const response = await axios.post(`${API_ENDPOINT}/users/login`, {
+        email: formData.email.trim(),
+        password: formData.password,
+      });
+
+      const loggedInUser = response.data.user;
+      completeAuthRedirect(
+        loggedInUser,
+        `Login successful! Welcome back, ${loggedInUser.fullName}. Redirecting...`
+      );
+    } catch (err) {
+      setAuthError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Invalid email or password.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleSocialAuth = (provider) => {
     const existingUser = JSON.parse(localStorage.getItem('paradox-user') || '{}');
-    localStorage.setItem(
-      'paradox-user',
-      JSON.stringify({
-        fullName: existingUser.fullName || `PARADOX ${provider} Member`,
-        email: existingUser.email || `member@${provider.toLowerCase()}.com`,
-        phone: existingUser.phone || '',
-        memberSince: existingUser.memberSince || '2026',
-      })
+    const member = {
+      ...existingUser,
+      fullName: existingUser.fullName || `PARADOX ${provider} Member`,
+      email: existingUser.email || `member@${provider.toLowerCase()}.com`,
+      phone: existingUser.phone || '',
+      memberSince: existingUser.memberSince || '2026',
+    };
+    completeAuthRedirect(
+      member,
+      `Signed in with ${provider}! Redirecting to store...`
     );
-    navigate('/home');
   };
 
   return (
@@ -327,6 +415,7 @@ export default function LoginPage() {
                       value={formData.fullName}
                       onChange={handleChange}
                       autoComplete="one-time-code"
+                      disabled={redirecting}
                       required
                     />
                   </div>
@@ -349,6 +438,7 @@ export default function LoginPage() {
                       value={formData.phone}
                       onChange={handleChange}
                       autoComplete="one-time-code"
+                      disabled={redirecting}
                       required
                     />
                   </div>
@@ -370,6 +460,7 @@ export default function LoginPage() {
                   value={formData.email}
                   onChange={handleChange}
                   autoComplete="one-time-code"
+                  disabled={redirecting}
                   required
                 />
               </div>
@@ -389,6 +480,7 @@ export default function LoginPage() {
                   value={formData.password}
                   onChange={handleChange}
                   autoComplete="new-password"
+                  disabled={redirecting}
                   required
                 />
                 <button
@@ -421,9 +513,26 @@ export default function LoginPage() {
 
             {authError && <p className="login-error-msg">{authError}</p>}
 
+            {authSuccess && (
+              <div className="login-success-msg" role="status">
+                <CheckCircle2 size={16} />
+                <span>{authSuccess}</span>
+              </div>
+            )}
+
             <div className="button-stack">
-              <button type="submit" className="btn-primary">
-                {isSignUp ? 'Verify & Create Account' : 'Login'}
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={submitting || redirecting}
+              >
+                {redirecting
+                  ? 'Redirecting...'
+                  : submitting
+                    ? 'Please wait...'
+                    : isSignUp
+                      ? 'Verify & Create Account'
+                      : 'Login'}
               </button>
 
               {isSignUp && (
@@ -438,6 +547,7 @@ export default function LoginPage() {
                     <button
                       type="button"
                       className="btn-social"
+                      disabled={redirecting}
                       onClick={() => handleSocialAuth('Gmail')}
                     >
                       <GmailIcon />
@@ -446,6 +556,7 @@ export default function LoginPage() {
                     <button
                       type="button"
                       className="btn-social"
+                      disabled={redirecting}
                       onClick={() => handleSocialAuth('Facebook')}
                     >
                       <FacebookIcon />
@@ -464,9 +575,11 @@ export default function LoginPage() {
               <button
                 type="button"
                 className="btn-secondary"
+                disabled={redirecting}
                 onClick={() => {
                   setIsSignUp((prev) => !prev);
                   setAuthError('');
+                  setAuthSuccess('');
                   setFormData({ fullName: '', email: '', phone: '', password: '' });
                 }}
               >
@@ -481,6 +594,7 @@ export default function LoginPage() {
         open={otpOpen}
         title="VERIFY NEW ACCOUNT"
         actionLabel="completing your PARADOX member registration"
+        purpose="register"
         registeredEmail={formData.email}
         registeredPhone={formData.phone}
         onVerified={finalizeRegistration}
