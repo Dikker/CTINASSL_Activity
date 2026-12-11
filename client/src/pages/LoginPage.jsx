@@ -4,6 +4,7 @@ import axios from 'axios';
 import { Mail, Lock, Eye, EyeOff, User, Phone, CheckCircle2 } from 'lucide-react';
 import API_ENDPOINT from '../components/config/config';
 import OtpVerificationModal from '../components/OtpVerificationModal';
+import ForgotPasswordModal from '../components/ForgotPasswordModal';
 import './LoginPage.css';
 
 function ParadoxWordmark({ className }) {
@@ -131,9 +132,12 @@ function FacebookIcon() {
   );
 }
 
-function persistUserSession(user, { isNewAccount = false } = {}) {
+function persistUserSession(user, token, { isNewAccount = false } = {}) {
   localStorage.removeItem('paradox-cart');
   localStorage.removeItem('paradox-cart:guest');
+  if (token) {
+    localStorage.setItem('paradox-token', token);
+  }
   localStorage.setItem('paradox-user', JSON.stringify(user));
 
   if (user?.address) {
@@ -156,13 +160,16 @@ export default function LoginPage() {
   const location = useLocation();
   const [isSignUp, setIsSignUp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [authError, setAuthError] = useState('');
+  const [authError, setAuthError] = useState(
+    () => location.state?.authMessage || ''
+  );
   const [authSuccess, setAuthSuccess] = useState(
     () => location.state?.logoutMessage || ''
   );
   const [submitting, setSubmitting] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [otpOpen, setOtpOpen] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
   const [formData, setFormData] = useState({
     fullName: '',
     email: '',
@@ -171,18 +178,20 @@ export default function LoginPage() {
   });
 
   useEffect(() => {
-    if (!authSuccess || redirecting) return;
-
-    if (location.state?.logoutMessage) {
+    if (location.state?.authMessage || location.state?.logoutMessage) {
       window.history.replaceState({}, '');
     }
+  }, [location.state]);
+
+  useEffect(() => {
+    if (!authSuccess || redirecting) return;
 
     const timer = setTimeout(() => {
       setAuthSuccess('');
     }, 3500);
 
     return () => clearTimeout(timer);
-  }, [authSuccess, redirecting, location.state]);
+  }, [authSuccess, redirecting]);
 
   const passwordRules = {
     length: formData.password.length >= 8,
@@ -209,13 +218,13 @@ export default function LoginPage() {
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const completeAuthRedirect = (user, message, options = {}) => {
-    persistUserSession(user, options);
+  const completeAuthRedirect = (user, token, message, options = {}) => {
+    persistUserSession(user, token, options);
     setAuthError('');
     setAuthSuccess(message);
     setRedirecting(true);
     setTimeout(() => {
-      navigate('/home');
+      navigate('/home', { replace: true });
     }, 1200);
   };
 
@@ -232,9 +241,11 @@ export default function LoginPage() {
       });
 
       const createdUser = response.data.user;
+      const token = response.data.token;
       setOtpOpen(false);
       completeAuthRedirect(
         createdUser,
+        token,
         `Account created! Welcome to PARADOX, ${createdUser.fullName}. Redirecting...`,
         { isNewAccount: true }
       );
@@ -288,8 +299,10 @@ export default function LoginPage() {
       });
 
       const loggedInUser = response.data.user;
+      const token = response.data.token;
       completeAuthRedirect(
         loggedInUser,
+        token,
         `Login successful! Welcome back, ${loggedInUser.fullName}. Redirecting...`
       );
     } catch (err) {
@@ -304,17 +317,8 @@ export default function LoginPage() {
   };
 
   const handleSocialAuth = (provider) => {
-    const existingUser = JSON.parse(localStorage.getItem('paradox-user') || '{}');
-    const member = {
-      ...existingUser,
-      fullName: existingUser.fullName || `PARADOX ${provider} Member`,
-      email: existingUser.email || `member@${provider.toLowerCase()}.com`,
-      phone: existingUser.phone || '',
-      memberSince: existingUser.memberSince || '2026',
-    };
-    completeAuthRedirect(
-      member,
-      `Signed in with ${provider}! Redirecting to store...`
+    setAuthError(
+      `${provider} OAuth is not configured yet. Please sign in with your registered email and password.`
     );
   };
 
@@ -492,6 +496,22 @@ export default function LoginPage() {
                   {showPassword ? <Eye size={17} /> : <EyeOff size={17} />}
                 </button>
               </div>
+              {!isSignUp && (
+                <div className="forgot-password-row">
+                  <button
+                    type="button"
+                    className="forgot-password-link"
+                    disabled={submitting || redirecting}
+                    onClick={() => {
+                      setAuthError('');
+                      setAuthSuccess('');
+                      setForgotOpen(true);
+                    }}
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+              )}
             </div>
 
             {isSignUp && (
@@ -596,9 +616,18 @@ export default function LoginPage() {
         actionLabel="completing your PARADOX member registration"
         purpose="register"
         registeredEmail={formData.email}
-        registeredPhone={formData.phone}
         onVerified={finalizeRegistration}
         onCancel={() => setOtpOpen(false)}
+      />
+
+      <ForgotPasswordModal
+        open={forgotOpen}
+        onClose={() => setForgotOpen(false)}
+        onSuccess={(msg) => {
+          setForgotOpen(false);
+          setAuthError('');
+          setAuthSuccess(msg);
+        }}
       />
     </div>
   );

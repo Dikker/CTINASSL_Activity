@@ -1,57 +1,52 @@
 const mongoose = require('mongoose');
 
-const AddressSchema = new mongoose.Schema(
+const addressSchema = new mongoose.Schema(
   {
-    street: { type: String, trim: true, default: '' },
-    city: { type: String, trim: true, default: '' },
-    province: { type: String, trim: true, default: '' },
-    postalCode: { type: String, trim: true, default: '' },
+    street: { type: String, default: '', trim: true },
+    city: { type: String, default: '', trim: true },
+    province: { type: String, default: '', trim: true },
+    postalCode: { type: String, default: '', trim: true },
   },
   { _id: false }
 );
 
-const UserSchema = new mongoose.Schema(
+const userSchema = new mongoose.Schema(
   {
     fullName: {
       type: String,
-      required: [true, 'Full name is required.'],
+      required: [true, 'Full name is required'],
       trim: true,
     },
     email: {
       type: String,
-      required: [true, 'Email is required.'],
+      required: [true, 'Email address is required'],
       unique: true,
       lowercase: true,
       trim: true,
     },
     phone: {
       type: String,
-      trim: true,
       default: '',
+      trim: true,
     },
     password: {
       type: String,
-      required: [true, 'Password is required.'],
+      required: [true, 'Password is required'],
+    },
+    avatar: {
+      type: String,
+      default: '',
     },
     memberSince: {
       type: String,
       default: () => String(new Date().getFullYear()),
     },
     address: {
-      type: AddressSchema,
+      type: addressSchema,
       default: () => ({}),
     },
   },
-  {
-    timestamps: true,
-    toJSON: {
-      transform(_doc, ret) {
-        delete ret.password;
-        delete ret.__v;
-        return ret;
-      },
-    },
-  }
+  { timestamps: true }
 );
 
-module.exports = mongoose.model('User', UserSchema);
+module.exports = mongoose.model('User', userSchema);

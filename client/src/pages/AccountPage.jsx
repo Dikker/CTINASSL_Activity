@@ -1,5 +1,6 @@
-﻿import { useEffect, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { clearAuthSession } from '../utils/setupAxiosAuth';
 import axios from 'axios';
 import {
   User,
@@ -14,6 +15,8 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  Camera,
+  Trash2,
 } from 'lucide-react';
 import Navbar from '../components/NavBar';
 import ConfirmModal from '../components/ConfirmModal';
@@ -33,14 +36,49 @@ const TABS = [
   { id: 'security', label: 'SECURITY', index: '04', icon: ShieldCheck },
 ];
 
+function compressAvatarImage(file, maxSize = 256, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let { width, height } = img;
+
+        if (width > height) {
+          if (width > maxSize) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          }
+        } else if (height > maxSize) {
+          width = Math.round((width * maxSize) / height);
+          height = maxSize;
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error('Unable to read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function AccountPage() {
   const navigate = useNavigate();
+  const avatarInputRef = useRef(null);
   const [activeTab, setActiveTab] = useState('profile');
   const [savedNotice, setSavedNotice] = useState('');
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const [profile, setProfile] = useState(() => {
     const stored = readStorage(USER_KEY, null);
@@ -49,6 +87,7 @@ export default function AccountPage() {
       fullName: stored?.fullName || '',
       email: stored?.email || '',
       phone: stored?.phone || '',
+      avatar: stored?.avatar || '',
       memberSince: stored?.memberSince || '2026',
     };
   });
@@ -106,16 +145,26 @@ export default function AccountPage() {
         if (!active) return;
 
         if (userRes?.user) {
+          const storedLocal = readStorage(USER_KEY, {});
+          const resolvedAvatar =
+            userRes.user.avatar !== undefined
+              ? userRes.user.avatar
+              : storedLocal?.avatar || '';
+
           const freshUser = {
             _id: userRes.user._id,
             fullName: userRes.user.fullName || '',
             email: userRes.user.email || '',
             phone: userRes.user.phone || '',
+            avatar: resolvedAvatar,
             memberSince: userRes.user.memberSince || '2026',
           };
           setProfile(freshUser);
           setProfileDraft(freshUser);
-          localStorage.setItem(USER_KEY, JSON.stringify(userRes.user));
+          localStorage.setItem(
+            USER_KEY,
+            JSON.stringify({ ...userRes.user, avatar: resolvedAvatar })
+          );
 
           if (userRes.user.address) {
             const freshAddress = {
@@ -147,6 +196,87 @@ export default function AccountPage() {
   const flashNotice = (message) => {
     setSavedNotice(message);
     setTimeout(() => setSavedNotice(''), 3500);
+  };
+
+  const handleAvatarFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setProfileError('');
+
+    if (!file.type.startsWith('image/')) {
+      setProfileError('Please select a valid image file (JPG, PNG, or WebP).');
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setProfileError('Profile picture must be 5MB or smaller.');
+      return;
+    }
+
+    setUploadingAvatar(true);
+    try {
+      const compressedDataUrl = await compressAvatarImage(file);
+      const updatedUser = { ...profile, avatar: compressedDataUrl };
+
+      if (profile._id) {
+        const data = await userApi.updateProfile(profile._id, {
+          fullName: profile.fullName,
+          email: profile.email,
+          phone: profile.phone,
+          avatar: compressedDataUrl,
+        });
+        if (data?.user) {
+          updatedUser.avatar = data.user.avatar ?? compressedDataUrl;
+        }
+      }
+
+      setProfile(updatedUser);
+      setProfileDraft((prev) => ({ ...prev, avatar: updatedUser.avatar }));
+      const existingStored = readStorage(USER_KEY, {});
+      localStorage.setItem(
+        USER_KEY,
+        JSON.stringify({ ...existingStored, ...updatedUser, address })
+      );
+      flashNotice('PROFILE PICTURE UPDATED.');
+    } catch (err) {
+      setProfileError(getApiError(err, 'Unable to upload profile picture.'));
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!profile.avatar || uploadingAvatar) return;
+    setProfileError('');
+    setUploadingAvatar(true);
+
+    try {
+      const updatedUser = { ...profile, avatar: '' };
+
+      if (profile._id) {
+        await userApi.updateProfile(profile._id, {
+          fullName: profile.fullName,
+          email: profile.email,
+          phone: profile.phone,
+          avatar: '',
+        });
+      }
+
+      setProfile(updatedUser);
+      setProfileDraft((prev) => ({ ...prev, avatar: '' }));
+      const existingStored = readStorage(USER_KEY, {});
+      localStorage.setItem(
+        USER_KEY,
+        JSON.stringify({ ...existingStored, ...updatedUser, address })
+      );
+      flashNotice('PROFILE PICTURE REMOVED.');
+    } catch (err) {
+      setProfileError(getApiError(err, 'Unable to remove profile picture.'));
+    } finally {
+      setUploadingAvatar(false);
+    }
   };
 
   const startProfileEdit = () => {
@@ -250,6 +380,7 @@ export default function AccountPage() {
           fullName: profileDraft.fullName.trim(),
           email: profileDraft.email.trim(),
           phone: profileDraft.phone,
+          avatar: profile.avatar,
         };
 
         let updatedUser = { ...profile, ...payload };
@@ -257,7 +388,11 @@ export default function AccountPage() {
         if (profile._id) {
           const data = await userApi.updateProfile(profile._id, payload);
           if (data?.user) {
-            updatedUser = { ...updatedUser, ...data.user };
+            updatedUser = {
+              ...updatedUser,
+              ...data.user,
+              avatar: data.user.avatar ?? profile.avatar,
+            };
           }
         }
 
@@ -313,7 +448,10 @@ export default function AccountPage() {
       if (profile._id) {
         const data = await userApi.updateAddress(profile._id, address);
         if (data?.user) {
-          localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+          localStorage.setItem(
+            USER_KEY,
+            JSON.stringify({ ...data.user, avatar: data.user.avatar ?? profile.avatar })
+          );
         }
       } else {
         const existingUser = readStorage(USER_KEY, {});
@@ -334,10 +472,8 @@ export default function AccountPage() {
 
   const handleSignOut = () => {
     setSigningOut(true);
-    localStorage.removeItem(USER_KEY);
-    localStorage.removeItem(ADDRESS_KEY);
     localStorage.removeItem('paradox-cart:guest');
-    window.dispatchEvent(new Event('paradox-storage-update'));
+    clearAuthSession();
     setSignOutOpen(false);
     setSavedNotice('SIGNED OUT SUCCESSFULLY — REDIRECTING...');
     setTimeout(() => {
@@ -360,10 +496,8 @@ export default function AccountPage() {
         localStorage.removeItem(`paradox-cart:${scope}`);
         localStorage.removeItem(`paradox-orders:${scope}`);
       }
-      localStorage.removeItem(USER_KEY);
-      localStorage.removeItem(ADDRESS_KEY);
       localStorage.removeItem('paradox-cart:guest');
-      window.dispatchEvent(new Event('paradox-storage-update'));
+      clearAuthSession();
 
       setDeleteOpen(false);
       navigate('/', {
@@ -426,9 +560,37 @@ export default function AccountPage() {
         <div className="account-layout">
           <aside className="account-sidebar" aria-label="Account sections">
             <div className="account-member-card">
-              <div className="account-avatar">
-                {(profile.fullName || 'PRDX').slice(0, 2).toUpperCase()}
+              <div className="account-avatar-wrap">
+                <button
+                  type="button"
+                  className="account-avatar account-avatar-trigger"
+                  onClick={() => avatarInputRef.current?.click()}
+                  disabled={uploadingAvatar}
+                  title="Upload profile picture"
+                  aria-label="Upload profile picture"
+                >
+                  {profile.avatar ? (
+                    <img
+                      src={profile.avatar}
+                      alt={profile.fullName || 'Profile picture'}
+                      className="account-avatar-img"
+                    />
+                  ) : (
+                    <User size={22} strokeWidth={1.7} />
+                  )}
+                  <span className="account-avatar-badge">
+                    <Camera size={11} />
+                  </span>
+                </button>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleAvatarFileChange}
+                  hidden
+                />
               </div>
+
               <div className="account-member-meta">
                 <strong>{profile.fullName || 'PARADOX MEMBER'}</strong>
                 <span>{profile.email || 'NO EMAIL SET'}</span>
@@ -486,6 +648,54 @@ export default function AccountPage() {
                   ) : (
                     <span className="module-tag is-unlocked">OTP REQUIRED TO SAVE</span>
                   )}
+                </div>
+
+                <div className="account-avatar-panel">
+                  <div className="account-avatar account-avatar-lg">
+                    {profile.avatar ? (
+                      <img
+                        src={profile.avatar}
+                        alt={profile.fullName || 'Profile picture'}
+                        className="account-avatar-img"
+                      />
+                    ) : (
+                      <User size={28} strokeWidth={1.6} />
+                    )}
+                  </div>
+
+                  <div className="account-avatar-info">
+                    <strong>PROFILE PHOTO</strong>
+                    <span>JPG, PNG, OR WEBP · MAX 5MB</span>
+                    <div className="account-avatar-actions">
+                      <button
+                        type="button"
+                        className="module-edit-btn"
+                        onClick={() => avatarInputRef.current?.click()}
+                        disabled={uploadingAvatar}
+                      >
+                        <Camera size={13} />
+                        <span>
+                          {uploadingAvatar
+                            ? 'UPLOADING...'
+                            : profile.avatar
+                              ? 'CHANGE PHOTO'
+                              : 'UPLOAD PHOTO'}
+                        </span>
+                      </button>
+
+                      {profile.avatar && (
+                        <button
+                          type="button"
+                          className="account-secondary-btn account-avatar-remove-btn"
+                          onClick={handleRemoveAvatar}
+                          disabled={uploadingAvatar}
+                        >
+                          <Trash2 size={13} />
+                          <span>REMOVE</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 <div className="security-notice-bar">

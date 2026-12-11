@@ -4,6 +4,9 @@ const Otp = require('../model/otpModel');
 
 const OTP_EXPIRY_MINUTES = 5;
 const MAX_VERIFY_ATTEMPTS = 5;
+const RESEND_COOLDOWN_SECONDS = 15;
+
+const inFlightOtps = new Set();
 
 function generateOtpCode() {
   return crypto.randomInt(100000, 1000000).toString();
@@ -63,23 +66,50 @@ async function dispatchEmailOtp(email, code, purpose) {
 }
 
 const sendOtp = async (req, res) => {
+  const { email, purpose = 'verification' } = req.body;
+
+  if (!email || !String(email).trim()) {
+    return res.status(400).json({
+      success: false,
+      message: 'Email address is required for Email OTP.',
+    });
+  }
+
+  const target = String(email).trim().toLowerCase();
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Enter a valid email address.',
+    });
+  }
+
+  const lockKey = `${target}:${purpose}`;
+
+  if (inFlightOtps.has(lockKey)) {
+    return res.status(200).json({
+      success: true,
+      message: `Verification code sent to ${target}.`,
+      expiresInSeconds: OTP_EXPIRY_MINUTES * 60,
+    });
+  }
+
+  inFlightOtps.add(lockKey);
+
   try {
-    const { email, purpose = 'verification' } = req.body;
-
-    if (!email || !String(email).trim()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email address is required for Email OTP.',
-      });
-    }
-
-    const target = String(email).trim().toLowerCase();
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Enter a valid email address.',
-      });
+    const existingOtp = await Otp.findOne({ target, purpose });
+    if (existingOtp && existingOtp.expiresAt.getTime() > Date.now()) {
+      const issuedAt =
+        existingOtp.expiresAt.getTime() - OTP_EXPIRY_MINUTES * 60 * 1000;
+      if (Date.now() - issuedAt < RESEND_COOLDOWN_SECONDS * 1000) {
+        return res.status(200).json({
+          success: true,
+          message: `Verification code sent to ${target}.`,
+          expiresInSeconds: Math.ceil(
+            (existingOtp.expiresAt.getTime() - Date.now()) / 1000
+          ),
+        });
+      }
     }
 
     const code = generateOtpCode();
@@ -111,6 +141,8 @@ const sendOtp = async (req, res) => {
       success: false,
       message: error.message || 'Failed to send verification code.',
     });
+  } finally {
+    inFlightOtps.delete(lockKey);
   }
 };
 

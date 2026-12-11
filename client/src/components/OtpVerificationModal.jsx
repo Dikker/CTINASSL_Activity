@@ -30,6 +30,7 @@ function OtpVerificationDialog({
 
   const inputRefs = useRef([]);
   const inFlightRef = useRef(false);
+  const initialSentRef = useRef(false);
 
   const sendOtpRequest = useCallback(() => {
     return axios.post(
@@ -75,42 +76,10 @@ function OtpVerificationDialog({
   }, [cleanEmail, sendOtpRequest]);
 
   useEffect(() => {
-    let active = true;
-    inFlightRef.current = true;
-
-    sendOtpRequest()
-      .then((response) => {
-        if (!active) return;
-        setStatusMessage(
-          response?.data?.message || `OTP sent to ${maskEmail(cleanEmail)}`
-        );
-        setCooldown(60);
-        setDigits(['', '', '', '', '', '']);
-        setTimeout(() => {
-          inputRefs.current[0]?.focus();
-        }, 50);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setErrorMessage(
-          err?.response?.data?.message ||
-            (err?.code === 'ECONNABORTED'
-              ? 'Request timed out. Check your server or SMTP settings.'
-              : err?.message) ||
-            'Failed to send verification code.'
-        );
-      })
-      .finally(() => {
-        inFlightRef.current = false;
-        if (active) {
-          setSending(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [cleanEmail, sendOtpRequest]);
+    if (initialSentRef.current) return;
+    initialSentRef.current = true;
+    dispatchCode();
+  }, [dispatchCode]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
